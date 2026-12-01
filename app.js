@@ -83,6 +83,14 @@ function getUserPrice(u) {
     return (p !== undefined && p !== null && !isNaN(p)) ? Number(p) : 0;
 }
 
+function parsePriceInput(rawValue) {
+    if (rawValue === undefined || rawValue === null) return 0;
+    const cleaned = String(rawValue).replace(/[^\d]/g, '');
+    if (!cleaned) return 0;
+    const parsed = Number(cleaned);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+}
+
 function formatCOP(num) {
     if (num === undefined || num === null || isNaN(num)) return '$0 COP';
     return '$' + Number(num).toLocaleString('es-CO') + ' COP';
@@ -621,7 +629,12 @@ window.closePriceModal = () => {
 priceModalForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const id = document.getElementById('edit-price-user-id').value;
-    const newPrice = Number(document.getElementById('edit-price-val').value) || 0;
+    const rawPrice = document.getElementById('edit-price-val').value.trim();
+    if (rawPrice === '' || !/^\$?\s*[\d.,\s]+$/.test(rawPrice)) {
+        showMessage("price-modal-message", "Ingresa un precio válido (ej: 0, 25000, 45500)", "error");
+        return;
+    }
+    const newPrice = parsePriceInput(rawPrice);
 
     const user = users.find(x => x.id === id);
     if (!user) return;
@@ -753,7 +766,7 @@ userModalForm.addEventListener('submit', async (e) => {
     const username = document.getElementById('user-username').value.trim();
     const password = document.getElementById('user-password').value.trim();
     const userSection = document.getElementById('user-section')?.value || 'clientes';
-    const userPrice = Number(document.getElementById('user-price')?.value) || 0;
+    const userPrice = parsePriceInput(document.getElementById('user-price')?.value);
     const userPayment = document.getElementById('user-payment')?.value || 'pago';
     const userEnviado = (document.getElementById('user-enviado')?.value || 'no') === 'si';
 
