@@ -46,14 +46,17 @@
         </header>
 
         <main class="dashboard-content">
-            <!-- Pestañas de Secciones: Clientes vs Testeo -->
+            <!-- Pestañas de Secciones: Clientes Path, Clientes Isac, Total y Vip -->
             <div class="section-tabs-container">
                 <div class="section-tabs">
-                    <button type="button" class="tab-btn active" id="tab-clients" onclick="switchSectionTab('clientes')">
-                        👥 Clientes (<span id="count-clients">0</span>)
+                    <button type="button" class="tab-btn active" id="tab-path" onclick="switchSectionTab('clientes_path')">
+                        👥 Clientes Path (<span id="count-path">0</span>)
                     </button>
-                    <button type="button" class="tab-btn" id="tab-testing" onclick="switchSectionTab('testeo')">
-                        🧪 Testeo (<span id="count-testing">0</span>)
+                    <button type="button" class="tab-btn" id="tab-isac" onclick="switchSectionTab('clientes_isac')">
+                        👥 Clientes Isac (<span id="count-isac">0</span>)
+                    </button>
+                    <button type="button" class="tab-btn" id="tab-total" onclick="switchSectionTab('total')">
+                        📊 Total (<span id="count-total">0</span>)
                     </button>
                     <button type="button" class="tab-btn" id="tab-vip" onclick="switchSectionTab('vip')">
                         💎 Vip (<span id="count-vip">0</span>)
@@ -68,17 +71,22 @@
                     <p id="stat-total" class="stat-number">0</p>
                 </div>
                 <div class="stat-card" id="stat-sales-card" style="border-left: 4px solid #10b981;">
-                    <h3>Total Ventas (COP)</h3>
+                    <h3>Meta total</h3>
                     <p id="stat-sales" class="stat-number" style="color: #059669; font-size: 24px;">$0 COP</p>
                 </div>
                 <div class="stat-card" id="stat-paid-card" style="border-left: 4px solid #16a34a;">
-                    <h3>Recaudado (Pagó)</h3>
+                    <h3>Recaudado</h3>
                     <p id="stat-paid" class="stat-number" style="color: #16a34a; font-size: 24px;">$0 COP</p>
                 </div>
                 <div class="stat-card" id="stat-pending-card" style="border-left: 4px solid #dc2626;">
-                    <h3>Por Cobrar (No pagó)</h3>
+                    <h3>Falta para la meta</h3>
                     <p id="stat-pending" class="stat-number" style="color: #dc2626; font-size: 24px;">$0 COP</p>
                 </div>
+            </div>
+
+            <div class="filter-tabs" id="cobro-filters">
+                <button type="button" class="filter-tab" id="cobro-filter-falta" onclick="setCobroFilter('falta')">Falta</button>
+                <button type="button" class="filter-tab" id="cobro-filter-pago" onclick="setCobroFilter('pago')">Pagó</button>
             </div>
 
             <div class="actions-row">
@@ -91,10 +99,12 @@
                     <thead>
                         <tr>
                             <th>Usuario</th>
+                            <th>Operador</th>
                             <th>Contraseña</th>
-                            <th>Precio</th>
-                            <th>Pago</th>
+                            <th>Meta</th>
+                            <th>Cobro</th>
                             <th>Enviado</th>
+                            <th class="th-estado-pago" style="display: none;">Estado Pago</th>
                             <th>Plan</th>
                             <th>Expiración</th>
                             <th>Horario</th>
@@ -118,23 +128,22 @@
             <form id="user-modal-form">
                 <div class="form-row-3col" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 15px;">
                     <div class="form-group" style="margin-bottom: 0;">
-                        <label for="user-section">Sección</label>
+                        <label for="user-section">Sección / Operador</label>
                         <select id="user-section" style="width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; background: #fff; font-weight: 500;">
-                            <option value="clientes" selected>👥 Clientes</option>
-                            <option value="testeo">🧪 Testeo</option>
+                            <option value="clientes_path" selected>👥 Clientes Path</option>
+                            <option value="clientes_isac">👥 Clientes Isac</option>
                             <option value="vip">💎 Vip</option>
                         </select>
                     </div>
                     <div class="form-group" style="margin-bottom: 0;">
-                        <label for="user-price">Precio (COP)</label>
-                        <input type="text" inputmode="numeric" id="user-price" placeholder="Cualquier monto (ej: 30000)" style="width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px;">
+                        <label for="user-price">Meta (COP)</label>
+                        <input type="text" inputmode="numeric" id="user-price" placeholder="Lo que debe completar (ej: 30000)" style="width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px;">
                     </div>
                     <div class="form-group" style="margin-bottom: 0;">
-                        <label for="user-payment">Estado de Pago</label>
-                        <select id="user-payment" style="width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; background: #fff; font-weight: 600;">
-                            <option value="pago" selected>🟢 Pagó</option>
-                            <option value="no_pago">🔴 No pagó</option>
-                        </select>
+                        <label for="user-paid-full" style="display: flex; align-items: center; gap: 8px; margin-top: 28px; font-weight: 600; cursor: pointer;">
+                            <input type="checkbox" id="user-paid-full" checked>
+                            Ya cumplió la meta
+                        </label>
                     </div>
                     <div class="form-group" style="margin-bottom: 0;">
                         <label for="user-enviado">Producto Enviado</label>
@@ -143,6 +152,11 @@
                             <option value="si">✅ Enviado</option>
                         </select>
                     </div>
+                </div>
+                <div class="form-group hidden" id="user-abono-wrap">
+                    <label for="user-abono">Abono inicial (COP)</label>
+                    <input type="text" inputmode="numeric" id="user-abono" placeholder="Lo que ya te pagó (ej: 10000). 0 si todavía no ha dado nada">
+                    <small style="color: #64748b;">Solo dirá Pagó cuando la suma de abonos llegue a la meta. La meta se puede subir o bajar después.</small>
                 </div>
                 <div class="form-group">
                     <label for="user-username">Usuario</label>
@@ -334,7 +348,7 @@
     <div id="price-modal" class="modal hidden">
         <div class="modal-content" style="max-width: 420px; width: 90%;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px;">
-                <h3 id="price-modal-title" style="margin: 0; font-size: 18px; color: #1e293b;">💲 Modificar Precio</h3>
+                <h3 id="price-modal-title" style="margin: 0; font-size: 18px; color: #1e293b;">🎯 Modificar meta</h3>
                 <button type="button" class="btn btn-secondary" onclick="closePriceModal()" style="font-size: 16px; padding: 2px 8px; line-height: 1;">✕</button>
             </div>
             <form id="price-modal-form">
@@ -344,15 +358,54 @@
                     <input type="text" id="edit-price-username" disabled style="width: 100%; padding: 8px 12px; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 6px; cursor: not-allowed; font-weight: 600;">
                 </div>
                 <div class="form-group" style="margin-bottom: 15px;">
-                    <label for="edit-price-val" style="display: block; font-weight: 600; font-size: 13px; margin-bottom: 6px;">Precio de la Licencia (COP)</label>
-                    <input type="text" inputmode="numeric" id="edit-price-val" required placeholder="Cualquier monto (ej: 30000)" style="width: 100%; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px;">
+                    <label for="edit-price-val" style="display: block; font-weight: 600; font-size: 13px; margin-bottom: 6px;">Meta (COP)</label>
+                    <input type="text" inputmode="numeric" id="edit-price-val" required placeholder="Súbela o bájala (ej: 30000)" style="width: 100%; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px;">
+                    <small style="display: block; margin-top: 6px; color: #64748b;">Si la bajas hasta lo que ya abonó, pasa a Pagó. Si la subes por encima, vuelve a quedar debiendo.</small>
                 </div>
                 <div id="price-modal-message" class="message" style="margin-bottom: 12px;"></div>
                 <div class="modal-actions" style="margin-top: 15px; display: flex; justify-content: flex-end; gap: 10px;">
                     <button type="button" class="btn btn-secondary" onclick="closePriceModal()">Cancelar</button>
-                    <button type="submit" class="btn btn-primary" id="btn-save-price">💾 Guardar Precio</button>
+                    <button type="submit" class="btn btn-primary" id="btn-save-price">💾 Guardar meta</button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- Modal Cobro por partes -->
+    <div id="cobro-modal" class="modal hidden">
+        <div class="modal-content" style="max-width: 460px; width: 92%;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px;">
+                <div>
+                    <h3 style="margin: 0; font-size: 18px; color: #1e293b;">Cobro por partes</h3>
+                    <small id="cobro-username" style="color: #64748b;"></small>
+                </div>
+                <button type="button" class="btn btn-secondary" onclick="closeCobroModal()" style="font-size: 16px; padding: 2px 8px; line-height: 1;">✕</button>
+            </div>
+            <div id="cobro-resumen" style="margin-bottom: 14px;"></div>
+            <form id="cobro-abono-form">
+                <div class="form-group" style="margin-bottom: 12px;">
+                    <label for="cobro-abono" style="display: block; font-weight: 600; font-size: 13px; margin-bottom: 6px;">Nuevo abono (COP)</label>
+                    <div style="display: flex; gap: 8px;">
+                        <input type="text" inputmode="numeric" id="cobro-abono" placeholder="Ej: 10000" style="flex: 1; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px;">
+                        <button type="submit" class="btn btn-primary" id="btn-add-abono">Sumar</button>
+                    </div>
+                </div>
+            </form>
+            <div style="margin-bottom: 12px;">
+                <div style="font-weight: 600; font-size: 13px; margin-bottom: 6px; color: #1e293b;">Abonos</div>
+                <div id="cobro-lista"></div>
+            </div>
+            <form id="cobro-meta-form">
+                <div class="form-group" style="margin-bottom: 12px;">
+                    <label for="cobro-meta" style="display: block; font-weight: 600; font-size: 13px; margin-bottom: 6px;">Meta (COP)</label>
+                    <div style="display: flex; gap: 8px;">
+                        <input type="text" inputmode="numeric" id="cobro-meta" required placeholder="Subir o bajar" style="flex: 1; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px;">
+                        <button type="submit" class="btn btn-secondary" id="btn-save-meta">Guardar meta</button>
+                    </div>
+                    <small style="display: block; margin-top: 6px; color: #64748b;">Pagó aparece solo cuando los abonos llegan a esta meta.</small>
+                </div>
+            </form>
+            <div id="cobro-modal-message" class="message"></div>
         </div>
     </div>
 

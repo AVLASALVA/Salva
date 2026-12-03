@@ -28,6 +28,14 @@ window.addEventListener('DOMContentLoaded', async () => {
                 userEmail.textContent = session.user.email;
                 loginScreen.classList.add('hidden');
                 dashboardScreen.classList.remove('hidden');
+
+                // Configurar visibilidad inicial de filtros y columnas
+                const cobroFilters = document.getElementById('cobro-filters');
+                if (cobroFilters) {
+                    cobroFilters.style.display = 'flex';
+                }
+                updatePaymentColumnsVisibility(activeSection);
+
                 await loadUsers();
                 // Actualizar automáticamente cada 5 segundos para ver estado en vivo
                 setInterval(loadUsers, 5000);
@@ -53,34 +61,187 @@ const cancelUserModal = document.getElementById('cancel-user-modal');
 
 let users = [];
 let currentFilter = 'all';
-let activeSection = 'clientes';
+let activeSection = 'clientes_path';
+let cobroFilter = 'all';
+let cobroDraft = null;
 
 window.switchSectionTab = (section) => {
     activeSection = section;
-    const tabClients = document.getElementById('tab-clients');
-    const tabTesting = document.getElementById('tab-testing');
+    const tabPath = document.getElementById('tab-path');
+    const tabIsac = document.getElementById('tab-isac');
+    const tabTotal = document.getElementById('tab-total');
     const tabVip = document.getElementById('tab-vip');
-    if (tabClients && tabTesting) {
-        tabClients.classList.toggle('active', section === 'clientes');
-        tabTesting.classList.toggle('active', section === 'testeo');
-        if (tabVip) tabVip.classList.toggle('active', section === 'vip');
+    if (tabPath) tabPath.classList.toggle('active', section === 'clientes_path');
+    if (tabIsac) tabIsac.classList.toggle('active', section === 'clientes_isac');
+    if (tabTotal) tabTotal.classList.toggle('active', section === 'total');
+    if (tabVip) tabVip.classList.toggle('active', section === 'vip');
+
+    // Mostrar/ocultar filtros de cobro según la sección
+    const cobroFilters = document.getElementById('cobro-filters');
+    if (cobroFilters) {
+        cobroFilters.style.display = section === 'vip' ? 'none' : 'flex';
     }
+
+    // Mostrar/ocultar columnas de pago según la sección
+    updatePaymentColumnsVisibility(section);
+
     renderUsers();
     updateStats();
 };
 
-function getUserSection(u) {
-    if (!u) return 'clientes';
-    const sec = u.horario_activacion?._seccion;
-    if (sec === 'vip' || (u.plan && u.plan.toLowerCase().includes('vip'))) return 'vip';
-    if (sec === 'testeo' || u.usuario === 'paramostrarlealosclientes') return 'testeo';
-    return 'clientes';
+function updatePaymentColumnsVisibility(section) {
+    const metaCol = document.querySelector('#users-table th:nth-child(4)');
+    const cobroCol = document.querySelector('#users-table th:nth-child(5)');
+    const enviadoCol = document.querySelector('#users-table th:nth-child(6)');
+    const estadoPagoCol = document.querySelector('#users-table th.th-estado-pago');
+
+    if (section === 'vip') {
+        if (metaCol) metaCol.style.display = 'none';
+        if (cobroCol) cobroCol.style.display = 'none';
+        if (enviadoCol) enviadoCol.style.display = 'none';
+        if (estadoPagoCol) estadoPagoCol.style.display = 'none';
+    } else if (section === 'total') {
+        if (metaCol) metaCol.style.display = 'none';
+        if (cobroCol) cobroCol.style.display = 'none';
+        if (enviadoCol) enviadoCol.style.display = 'none';
+        if (estadoPagoCol) estadoPagoCol.style.display = '';
+    } else {
+        if (metaCol) metaCol.style.display = '';
+        if (cobroCol) cobroCol.style.display = '';
+        if (enviadoCol) enviadoCol.style.display = '';
+        if (estadoPagoCol) estadoPagoCol.style.display = 'none';
+    }
 }
 
-function getUserPrice(u) {
+function getUserSection(u) {
+    if (!u) return 'clientes_path';
+    const sec = u.horario_activacion?._seccion;
+    if (sec === 'vip' || (u.plan && u.plan.toLowerCase().includes('vip'))) return 'vip';
+    if (u.usuario === 'paramostrarlealosclientes') return 'testeo';
+    if (sec === 'clientes_isac') return 'clientes_isac';
+    return 'clientes_path';
+}
+
+function renderOperadorCell(u) {
+    const sec = getUserSection(u);
+    if (sec === 'vip') {
+        return '<span class="badge">💎 Vip</span>';
+    }
+    return `
+        <select onchange="changeUserOperator('${u.id}', this.value)" title="Mover este cliente de operador" style="padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; font-weight:600; background:#fff; cursor:pointer;">
+            <option value="clientes_path" ${sec === 'clientes_path' ? 'selected' : ''}>Path</option>
+            <option value="clientes_isac" ${sec === 'clientes_isac' ? 'selected' : ''}>Isac</option>
+        </select>
+    `;
+}
+
+window.changeUserOperator = async (id, newSection) => {
+    const user = users.find(x => x.id === id);
+    if (!user) return;
+    if (newSection !== 'clientes_path' && newSection !== 'clientes_isac') return;
+
+    const updatedHorario = { ...(user.horario_activacion || {}) };
+    updatedHorario._seccion = newSection;
+    user.horario_activacion = updatedHorario;
+    renderUsers();
+    updateStats();
+
+    try {
+        const { error } = await supabaseClient
+            .from('usuarios_app')
+            .update({
+                horario_activacion: updatedHorario,
+                updated_at: new Date().toISOString()
+            })
+            .eq('id', id);
+
+        if (error) {
+            alert("Error moviendo el cliente: " + error.message);
+            await loadUsers();
+        }
+    } catch (e) {
+        alert("Error de conexión al mover el cliente");
+        await loadUsers();
+    }
+};
+
+function getStoredPrice(u) {
     if (!u || !u.horario_activacion) return 0;
     const p = u.horario_activacion._precio;
     return (p !== undefined && p !== null && !isNaN(p)) ? Number(p) : 0;
+}
+
+function getUserMeta(u) {
+    const h = u && u.horario_activacion;
+    if (h && h._meta !== undefined && h._meta !== null && h._meta !== '' && !isNaN(Number(h._meta))) {
+        return Number(h._meta);
+    }
+    return getStoredPrice(u);
+}
+
+function getUserPrice(u) {
+    return getUserMeta(u);
+}
+
+function getUserAbonos(u) {
+    const h = u && u.horario_activacion;
+    if (h && Array.isArray(h._abonos)) {
+        return h._abonos
+            .map(a => ({
+                monto: Number(a && a.monto) || 0,
+                fecha: a && a.fecha ? a.fecha : null
+            }))
+            .filter(a => a.monto > 0);
+    }
+    if (h && (h._pago === 'pago' || h._pago === true)) {
+        const meta = getUserMeta(u);
+        return meta > 0 ? [{ monto: meta, fecha: null }] : [];
+    }
+    return [];
+}
+
+function getUserAbonado(u) {
+    return getUserAbonos(u).reduce((sum, a) => sum + a.monto, 0);
+}
+
+function getCobroEstado(u) {
+    const meta = getUserMeta(u);
+    const abonado = getUserAbonado(u);
+    if (abonado >= meta) return 'pago';
+    if (abonado > 0) return 'parcial';
+    return 'debe';
+}
+
+function materializeBilling(user) {
+    const src = (user && user.horario_activacion) || {};
+    const horario = { ...src };
+    const meta = getUserMeta(user);
+    horario._meta = meta;
+    horario._precio = meta;
+    if (Array.isArray(src._abonos)) {
+        horario._abonos = getUserAbonos(user).map(a => ({ monto: a.monto, fecha: a.fecha }));
+    } else if (src._pago === 'pago' || src._pago === true) {
+        horario._abonos = meta > 0 ? [{ monto: meta, fecha: null }] : [];
+    } else {
+        horario._abonos = [];
+    }
+    return horario;
+}
+
+function applyPagoFlag(horario) {
+    const meta = Number(horario._meta) || 0;
+    const abonado = (horario._abonos || []).reduce((sum, a) => sum + (Number(a.monto) || 0), 0);
+    horario._meta = meta;
+    horario._precio = meta;
+    horario._pago = abonado >= meta ? 'pago' : 'no_pago';
+    return horario;
+}
+
+function copyPrivateFields(fromHorario, target) {
+    if (!fromHorario || !target) return;
+    Object.keys(fromHorario).forEach(key => {
+        if (key.startsWith('_')) target[key] = fromHorario[key];
+    });
 }
 
 function parsePriceInput(rawValue) {
@@ -103,7 +264,7 @@ function renderPriceCell(u) {
     return `
         <div style="display:inline-flex; align-items:center; gap:5px;">
             <span class="price-badge" style="font-family:monospace; font-size:12px;">${formatted}</span>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="openPriceModal('${u.id}', '${safeUser}', ${price})" title="Modificar precio" style="padding:3px 6px; font-size:11px; cursor:pointer;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="openPriceModal('${u.id}', '${safeUser}', ${price})" title="Subir o bajar la meta" style="padding:3px 6px; font-size:11px; cursor:pointer;">
                 ✏️
             </button>
         </div>
@@ -111,52 +272,36 @@ function renderPriceCell(u) {
 }
 
 function getUserPayment(u) {
-    if (!u || !u.horario_activacion) return false;
-    const p = u.horario_activacion._pago;
-    return p === 'pago' || p === true;
+    return getCobroEstado(u) === 'pago';
 }
 
 function renderPaymentCell(u) {
-    const isPaid = getUserPayment(u);
+    const estado = getCobroEstado(u);
+    const meta = getUserMeta(u);
+    const abonado = getUserAbonado(u);
+    const falta = Math.max(0, meta - abonado);
+    const pct = meta <= 0 ? 100 : Math.min(100, Math.round((abonado / meta) * 100));
+    const label = estado === 'pago' ? '🟢 Pagó' : (estado === 'parcial' ? '🟠 Por partes' : '🔴 Debe');
+    const title = estado === 'pago'
+        ? 'Meta cumplida. Clic para ver abonos o cambiar la meta'
+        : `Falta ${formatCOP(falta)}. Clic para abonar o cambiar la meta`;
+
     return `
-        <button type="button" class="btn-pago-toggle ${isPaid ? 'pago' : 'no-pago'}" onclick="togglePaymentStatus('${u.id}')" title="Clic para alternar estado de pago">
-            ${isPaid ? '🟢 Pagó' : '🔴 No pagó'}
+        <button type="button" class="cobro-cell" onclick="openCobroModal('${u.id}')" title="${title}">
+            <span class="btn-pago-toggle ${estado === 'debe' ? 'no-pago' : estado}">${label}</span>
+            <span class="cobro-line">${formatCOP(abonado)} / ${formatCOP(meta)}</span>
+            <span class="cobro-bar ${estado === 'pago' ? 'completo' : ''}"><span style="width:${pct}%"></span></span>
         </button>
     `;
 }
 
-window.togglePaymentStatus = async (id) => {
-    const user = users.find(x => x.id === id);
-    if (!user) return;
-
-    const currentPaid = getUserPayment(user);
-    const newPaidStatus = currentPaid ? 'no_pago' : 'pago';
-
-    const updatedHorario = { ...(user.horario_activacion || {}) };
-    updatedHorario._pago = newPaidStatus;
-
-    // Actualización visual inmediata
-    user.horario_activacion = updatedHorario;
+window.setCobroFilter = (filter) => {
+    cobroFilter = cobroFilter === filter ? 'all' : filter;
+    ['falta', 'pago'].forEach(key => {
+        const btn = document.getElementById(`cobro-filter-${key}`);
+        if (btn) btn.classList.toggle('active', key === cobroFilter);
+    });
     renderUsers();
-    updateStats();
-
-    try {
-        const { error } = await supabaseClient
-            .from('usuarios_app')
-            .update({
-                horario_activacion: updatedHorario,
-                updated_at: new Date().toISOString()
-            })
-            .eq('id', id);
-
-        if (error) {
-            alert("Error actualizando estado de pago: " + error.message);
-            await loadUsers();
-        }
-    } catch (e) {
-        alert("Error de conexión al actualizar pago");
-        await loadUsers();
-    }
 };
 
 function getUserEnviado(u) {
@@ -248,6 +393,13 @@ loginForm.addEventListener('submit', async (e) => {
         dashboardScreen.classList.remove('hidden');
         showMessage("login-message", "", "");
 
+        // Configurar visibilidad inicial de filtros y columnas
+        const cobroFilters = document.getElementById('cobro-filters');
+        if (cobroFilters) {
+            cobroFilters.style.display = 'flex';
+        }
+        updatePaymentColumnsVisibility(activeSection);
+
         await loadUsers();
         setInterval(loadUsers, 5000);
     } catch (error) {
@@ -289,7 +441,7 @@ async function loadUsers() {
 
         if (error) {
             console.error("Error cargando usuarios:", error);
-            usersTableBody.innerHTML = '<tr><td colspan="11">Error cargando licencias</td></tr>';
+            usersTableBody.innerHTML = '<tr><td colspan="12">Error cargando licencias</td></tr>';
             return;
         }
 
@@ -303,16 +455,19 @@ async function loadUsers() {
 
 // Estadísticas
 function updateStats() {
-    const clientsCount = users.filter(u => getUserSection(u) === 'clientes').length;
-    const testingCount = users.filter(u => getUserSection(u) === 'testeo').length;
-    const vipCount = users.filter(u => getUserSection(u) === 'vip').length;
+    const pathUsers = users.filter(u => getUserSection(u) === 'clientes_path');
+    const isacUsers = users.filter(u => getUserSection(u) === 'clientes_isac');
+    const totalUsers = [...pathUsers, ...isacUsers];
+    const vipUsers = users.filter(u => getUserSection(u) === 'vip');
 
-    const countClientsEl = document.getElementById('count-clients');
-    const countTestingEl = document.getElementById('count-testing');
+    const countPathEl = document.getElementById('count-path');
+    const countIsacEl = document.getElementById('count-isac');
+    const countTotalEl = document.getElementById('count-total');
     const countVipEl = document.getElementById('count-vip');
-    if (countClientsEl) countClientsEl.textContent = clientsCount;
-    if (countTestingEl) countTestingEl.textContent = testingCount;
-    if (countVipEl) countVipEl.textContent = vipCount;
+    if (countPathEl) countPathEl.textContent = pathUsers.length;
+    if (countIsacEl) countIsacEl.textContent = isacUsers.length;
+    if (countTotalEl) countTotalEl.textContent = totalUsers.length;
+    if (countVipEl) countVipEl.textContent = vipUsers.length;
 
     const totalEl = document.getElementById('stat-total');
     const titleEl = document.getElementById('stat-title-count');
@@ -323,33 +478,47 @@ function updateStats() {
     const paidCardEl = document.getElementById('stat-paid-card');
     const pendingCardEl = document.getElementById('stat-pending-card');
 
-    if (activeSection === 'clientes') {
-        if (totalEl) totalEl.textContent = clientsCount;
-        if (titleEl) titleEl.textContent = 'Licencias Clientes';
-        if (salesCardEl) salesCardEl.style.display = 'block';
-        if (paidCardEl) paidCardEl.style.display = 'block';
-        if (pendingCardEl) pendingCardEl.style.display = 'block';
-
-        const clientUsers = users.filter(u => getUserSection(u) === 'clientes');
-        const totalVentas = clientUsers.reduce((sum, u) => sum + getUserPrice(u), 0);
-        const totalPagado = clientUsers.filter(u => getUserPayment(u)).reduce((sum, u) => sum + getUserPrice(u), 0);
-        const totalPendiente = clientUsers.filter(u => !getUserPayment(u)).reduce((sum, u) => sum + getUserPrice(u), 0);
-
-        if (salesEl) salesEl.textContent = formatCOP(totalVentas);
-        if (paidEl) paidEl.textContent = formatCOP(totalPagado);
-        if (pendingEl) pendingEl.textContent = formatCOP(totalPendiente);
-    } else if (activeSection === 'vip') {
-        if (totalEl) totalEl.textContent = vipCount;
+    if (activeSection === 'vip') {
+        if (totalEl) totalEl.textContent = vipUsers.length;
         if (titleEl) titleEl.textContent = 'Licencias VIP 💎';
         if (salesCardEl) salesCardEl.style.display = 'none';
         if (paidCardEl) paidCardEl.style.display = 'none';
         if (pendingCardEl) pendingCardEl.style.display = 'none';
+    } else if (activeSection === 'total') {
+        if (totalEl) totalEl.textContent = totalUsers.length;
+        if (titleEl) titleEl.textContent = 'Total (Path + Isac)';
+        if (salesCardEl) salesCardEl.style.display = 'block';
+        if (paidCardEl) paidCardEl.style.display = 'block';
+        if (pendingCardEl) pendingCardEl.style.display = 'block';
+
+        const totalMeta = totalUsers.reduce((sum, u) => sum + getUserMeta(u), 0);
+        const totalAbonado = totalUsers.reduce((sum, u) => sum + getUserAbonado(u), 0);
+        const totalPendiente = totalUsers.reduce((sum, u) => sum + Math.max(0, getUserMeta(u) - getUserAbonado(u)), 0);
+
+        if (salesEl) salesEl.textContent = formatCOP(totalMeta);
+        if (paidEl) paidEl.textContent = formatCOP(totalAbonado);
+        if (pendingEl) pendingEl.textContent = formatCOP(totalPendiente);
     } else {
-        if (totalEl) totalEl.textContent = testingCount;
-        if (titleEl) titleEl.textContent = 'Cuentas de Testeo';
-        if (salesCardEl) salesCardEl.style.display = 'none';
-        if (paidCardEl) paidCardEl.style.display = 'none';
-        if (pendingCardEl) pendingCardEl.style.display = 'none';
+        const targetUsers = activeSection === 'clientes_isac'
+            ? isacUsers
+            : pathUsers;
+        const targetTitle = activeSection === 'clientes_isac'
+            ? 'Clientes Isac'
+            : 'Clientes Path';
+
+        if (totalEl) totalEl.textContent = targetUsers.length;
+        if (titleEl) titleEl.textContent = targetTitle;
+        if (salesCardEl) salesCardEl.style.display = 'block';
+        if (paidCardEl) paidCardEl.style.display = 'block';
+        if (pendingCardEl) pendingCardEl.style.display = 'block';
+
+        const totalMeta = targetUsers.reduce((sum, u) => sum + getUserMeta(u), 0);
+        const totalAbonado = targetUsers.reduce((sum, u) => sum + getUserAbonado(u), 0);
+        const totalPendiente = targetUsers.reduce((sum, u) => sum + Math.max(0, getUserMeta(u) - getUserAbonado(u)), 0);
+
+        if (salesEl) salesEl.textContent = formatCOP(totalMeta);
+        if (paidEl) paidEl.textContent = formatCOP(totalAbonado);
+        if (pendingEl) pendingEl.textContent = formatCOP(totalPendiente);
     }
 }
 
@@ -359,14 +528,47 @@ function renderUsers() {
     const now = new Date();
 
     let filtered = users.filter(u => {
-        const matchesSection = getUserSection(u) === activeSection;
+        const sec = getUserSection(u);
+        const matchesSection = activeSection === 'total'
+            ? (sec === 'clientes_path' || sec === 'clientes_isac')
+            : sec === activeSection;
         const matchesSearch = !searchTerm || (u.usuario && u.usuario.toLowerCase().includes(searchTerm));
-        return matchesSection && matchesSearch;
+        // No aplicar filtro de cobro en VIP
+        const matchesCobro = activeSection === 'vip' ? true : (
+            cobroFilter === 'all'
+            || (cobroFilter === 'falta' ? getCobroEstado(u) !== 'pago' : getCobroEstado(u) === cobroFilter)
+        );
+        return matchesSection && matchesSearch && matchesCobro;
     });
 
+    // Ordenar: pagados primero en Path, Isac y Total
+    if (activeSection === 'clientes_path' || activeSection === 'clientes_isac' || activeSection === 'total') {
+        filtered.sort((a, b) => {
+            const estadoA = getCobroEstado(a);
+            const estadoB = getCobroEstado(b);
+            // Pagados primero, luego parcial, luego debe
+            const order = { 'pago': 0, 'parcial': 1, 'debe': 2 };
+            const orderA = order[estadoA] ?? 2;
+            const orderB = order[estadoB] ?? 2;
+            if (orderA !== orderB) return orderA - orderB;
+            // Si mismo estado, mantener orden original (created_at desc)
+            return new Date(b.created_at) - new Date(a.created_at);
+        });
+    }
+
     if (filtered.length === 0) {
-        const secLabel = activeSection === 'clientes' ? 'Clientes' : (activeSection === 'vip' ? 'VIP 💎' : 'Testeo');
-        usersTableBody.innerHTML = `<tr><td colspan="11" style="text-align:center; padding:30px; color:#64748b;">No se encontraron licencias en la sección ${secLabel}</td></tr>`;
+        const secLabel = activeSection === 'clientes_isac'
+            ? 'Clientes Isac'
+            : (activeSection === 'total' ? 'Total' : (activeSection === 'vip' ? 'VIP 💎' : 'Clientes Path'));
+        const filtroLabel = activeSection === 'vip' ? '' : (
+            cobroFilter === 'falta'
+            ? ' que todavía no cumplen la meta'
+            : (cobroFilter === 'pago' ? ' que ya pagaron' : '')
+        );
+        let colspan = 12;
+        if (activeSection === 'vip') colspan = 9;
+        else if (activeSection === 'total') colspan = 10;
+        usersTableBody.innerHTML = `<tr><td colspan="${colspan}" style="text-align:center; padding:30px; color:#64748b;">No se encontraron licencias en ${secLabel}${filtroLabel}</td></tr>`;
         return;
     }
 
@@ -397,13 +599,23 @@ function renderUsers() {
                </div>`
             : `<span class="badge inactive" style="opacity:0.7; font-size:11px;">⚪ Libre</span>`;
 
+        const isVipSection = activeSection === 'vip';
+        const isTotalSection = activeSection === 'total';
+        const showPaymentColumns = !isVipSection && !isTotalSection;
+        const estadoPago = getCobroEstado(u);
+        const pagoBadge = estadoPago === 'pago'
+            ? '<span class="badge active" style="background:#dcfce7; color:#166534;">🟢 Pagó</span>'
+            : (estadoPago === 'parcial' ? '<span class="badge" style="background:#fef3c7; color:#92400e;">🟠 Parcial</span>' : '<span class="badge" style="background:#fee2e2; color:#991b1b;">🔴 Debe</span>');
+
         return `
             <tr>
                 <td><strong>${escapeHtml(u.usuario || '')}</strong></td>
+                <td>${renderOperadorCell(u)}</td>
                 <td>${renderPasswordCell(u)}</td>
-                <td>${renderPriceCell(u)}</td>
-                <td>${renderPaymentCell(u)}</td>
-                <td>${renderEnviadoCell(u)}</td>
+                ${showPaymentColumns ? `<td>${renderPriceCell(u)}</td>` : ''}
+                ${showPaymentColumns ? `<td>${renderPaymentCell(u)}</td>` : ''}
+                ${showPaymentColumns ? `<td>${renderEnviadoCell(u)}</td>` : ''}
+                ${isTotalSection ? `<td>${pagoBadge}</td>` : ''}
                 <td><span class="badge">${escapeHtml(u.plan || 'Horario semanal')}</span></td>
                 <td>
                     ${formatDate(u.fecha_expiracion)}
@@ -631,7 +843,7 @@ priceModalForm?.addEventListener('submit', async (e) => {
     const id = document.getElementById('edit-price-user-id').value;
     const rawPrice = document.getElementById('edit-price-val').value.trim();
     if (rawPrice === '' || !/^\$?\s*[\d.,\s]+$/.test(rawPrice)) {
-        showMessage("price-modal-message", "Ingresa un precio válido (ej: 0, 25000, 45500)", "error");
+        showMessage("price-modal-message", "Ingresa una meta válida (ej: 0, 25000, 45500)", "error");
         return;
     }
     const newPrice = parsePriceInput(rawPrice);
@@ -639,10 +851,11 @@ priceModalForm?.addEventListener('submit', async (e) => {
     const user = users.find(x => x.id === id);
     if (!user) return;
 
-    const updatedHorario = { ...(user.horario_activacion || {}) };
-    updatedHorario._precio = newPrice;
+    const updatedHorario = materializeBilling(user);
+    updatedHorario._meta = newPrice;
+    applyPagoFlag(updatedHorario);
 
-    showMessage("price-modal-message", "Guardando precio...", "");
+    showMessage("price-modal-message", "Guardando meta...", "");
 
     try {
         const { error } = await supabaseClient
@@ -654,7 +867,7 @@ priceModalForm?.addEventListener('submit', async (e) => {
             .eq('id', id);
 
         if (error) {
-            showMessage("price-modal-message", "Error al actualizar precio: " + error.message, "error");
+            showMessage("price-modal-message", "Error al actualizar la meta: " + error.message, "error");
             return;
         }
 
@@ -663,6 +876,150 @@ priceModalForm?.addEventListener('submit', async (e) => {
     } catch (err) {
         showMessage("price-modal-message", "Error de conexión", "error");
     }
+});
+
+// ==========================================
+// COBRO POR PARTES
+// ==========================================
+const cobroModal = document.getElementById('cobro-modal');
+const cobroAbonoForm = document.getElementById('cobro-abono-form');
+const cobroMetaForm = document.getElementById('cobro-meta-form');
+
+function formatAbonoFecha(iso) {
+    if (!iso) return 'Registrado antes';
+    const date = new Date(iso);
+    if (isNaN(date.getTime())) return '';
+    return date.toLocaleString('es-CO', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+function renderCobroModal() {
+    if (!cobroDraft) return;
+    const horario = cobroDraft.horario;
+    const meta = Number(horario._meta) || 0;
+    const abonos = horario._abonos || [];
+    const abonado = abonos.reduce((sum, a) => sum + (Number(a.monto) || 0), 0);
+    const falta = Math.max(0, meta - abonado);
+    const cumplida = abonado >= meta;
+
+    const usernameEl = document.getElementById('cobro-username');
+    if (usernameEl) usernameEl.textContent = cobroDraft.username || '';
+
+    const resumen = document.getElementById('cobro-resumen');
+    if (resumen) {
+        resumen.innerHTML = cumplida
+            ? `<div style="background:#f0fdf4; color:#166534; border:1px solid #86efac; border-radius:8px; padding:10px 12px; font-weight:700;">Pagó · ${formatCOP(abonado)} de ${formatCOP(meta)}</div>`
+            : `<div style="background:#fff7ed; color:#9a3412; border:1px solid #fdba74; border-radius:8px; padding:10px 12px; font-weight:700;">Falta ${formatCOP(falta)} · ${formatCOP(abonado)} de ${formatCOP(meta)}</div>`;
+    }
+
+    const metaInput = document.getElementById('cobro-meta');
+    if (metaInput && document.activeElement !== metaInput) metaInput.value = meta;
+
+    const lista = document.getElementById('cobro-lista');
+    if (lista) {
+        if (abonos.length === 0) {
+            lista.innerHTML = '<div style="color:#64748b; font-size:13px;">Todavía no hay abonos.</div>';
+        } else {
+            lista.innerHTML = abonos.map((a, index) => `
+                <div class="cobro-abono-row">
+                    <div>
+                        <strong>${formatCOP(a.monto)}</strong>
+                        <div style="font-size:11px; color:#64748b;">${formatAbonoFecha(a.fecha)}</div>
+                    </div>
+                    <button type="button" class="btn btn-action-delete btn-sm" onclick="removeAbono(${index})">Quitar</button>
+                </div>
+            `).join('');
+        }
+    }
+}
+
+async function persistCobroDraft(successMessage) {
+    if (!cobroDraft) return false;
+    applyPagoFlag(cobroDraft.horario);
+    const user = users.find(x => x.id === cobroDraft.id);
+    if (user) user.horario_activacion = cobroDraft.horario;
+    renderCobroModal();
+    renderUsers();
+    updateStats();
+
+    try {
+        const { error } = await supabaseClient
+            .from('usuarios_app')
+            .update({
+                horario_activacion: cobroDraft.horario,
+                updated_at: new Date().toISOString()
+            })
+            .eq('id', cobroDraft.id);
+
+        if (error) {
+            showMessage("cobro-modal-message", "Error al guardar: " + error.message, "error");
+            await loadUsers();
+            return false;
+        }
+        if (successMessage) showMessage("cobro-modal-message", successMessage, "success");
+        return true;
+    } catch (e) {
+        showMessage("cobro-modal-message", "Error de conexión", "error");
+        await loadUsers();
+        return false;
+    }
+}
+
+window.openCobroModal = (id) => {
+    const user = users.find(x => x.id === id);
+    if (!user || !cobroModal) return;
+    cobroDraft = {
+        id,
+        username: user.usuario || '',
+        horario: materializeBilling(user)
+    };
+    const abonoInput = document.getElementById('cobro-abono');
+    if (abonoInput) abonoInput.value = '';
+    showMessage("cobro-modal-message", "", "");
+    renderCobroModal();
+    cobroModal.classList.remove('hidden');
+    setTimeout(() => abonoInput && abonoInput.focus(), 80);
+};
+
+window.closeCobroModal = () => {
+    if (cobroModal) cobroModal.classList.add('hidden');
+    cobroDraft = null;
+};
+
+window.removeAbono = async (index) => {
+    if (!cobroDraft || !Array.isArray(cobroDraft.horario._abonos)) return;
+    cobroDraft.horario._abonos.splice(index, 1);
+    await persistCobroDraft("");
+};
+
+cobroAbonoForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!cobroDraft) return;
+    const raw = document.getElementById('cobro-abono')?.value.trim() || '';
+    if (!raw || !/^\$?\s*[\d.,\s]+$/.test(raw)) {
+        showMessage("cobro-modal-message", "Escribe el valor del abono", "error");
+        return;
+    }
+    const monto = parsePriceInput(raw);
+    if (monto <= 0) {
+        showMessage("cobro-modal-message", "El abono tiene que ser mayor que 0", "error");
+        return;
+    }
+    if (!Array.isArray(cobroDraft.horario._abonos)) cobroDraft.horario._abonos = [];
+    cobroDraft.horario._abonos.push({ monto, fecha: new Date().toISOString() });
+    document.getElementById('cobro-abono').value = '';
+    await persistCobroDraft("Abono sumado");
+});
+
+cobroMetaForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!cobroDraft) return;
+    const raw = document.getElementById('cobro-meta')?.value.trim() || '';
+    if (raw === '' || !/^\$?\s*[\d.,\s]+$/.test(raw)) {
+        showMessage("cobro-modal-message", "Escribe una meta válida", "error");
+        return;
+    }
+    cobroDraft.horario._meta = parsePriceInput(raw);
+    await persistCobroDraft("Meta actualizada");
 });
 
 searchInput.addEventListener('input', renderUsers);
@@ -700,8 +1057,10 @@ function updateLicenseTypeUI() {
         // Valores automáticos para VIP
         const userPriceEl = document.getElementById('user-price');
         if (userPriceEl) userPriceEl.value = '0';
-        const userPaymentEl = document.getElementById('user-payment');
-        if (userPaymentEl) userPaymentEl.value = 'pago';
+        const paidFullEl = document.getElementById('user-paid-full');
+        if (paidFullEl) paidFullEl.checked = true;
+        const abonoWrap = document.getElementById('user-abono-wrap');
+        if (abonoWrap) abonoWrap.classList.add('hidden');
         const userSectionEl = document.getElementById('user-section');
         if (userSectionEl && userSectionEl.value !== 'vip') userSectionEl.value = 'vip';
     } else {
@@ -726,6 +1085,11 @@ document.getElementById('user-section')?.addEventListener('change', (e) => {
     }
 });
 
+document.getElementById('user-paid-full')?.addEventListener('change', (e) => {
+    const wrap = document.getElementById('user-abono-wrap');
+    if (wrap) wrap.classList.toggle('hidden', e.target.checked);
+});
+
 createUserBtn.addEventListener('click', () => {
     userModalForm.reset();
     document.querySelectorAll('#schedule-table input.schedule-cell-input').forEach(i => {
@@ -734,10 +1098,16 @@ createUserBtn.addEventListener('click', () => {
     });
 
     const userSectionEl = document.getElementById('user-section');
-    if (userSectionEl) userSectionEl.value = activeSection;
+    if (userSectionEl) {
+        userSectionEl.value = activeSection === 'total' ? 'clientes_path' : activeSection;
+    }
 
-    const userPaymentEl = document.getElementById('user-payment');
-    if (userPaymentEl) userPaymentEl.value = 'pago';
+    const paidFullEl = document.getElementById('user-paid-full');
+    if (paidFullEl) paidFullEl.checked = true;
+    const abonoWrap = document.getElementById('user-abono-wrap');
+    if (abonoWrap) abonoWrap.classList.add('hidden');
+    const abonoEl = document.getElementById('user-abono');
+    if (abonoEl) abonoEl.value = '';
 
     const userEnviadoEl = document.getElementById('user-enviado');
     if (userEnviadoEl) userEnviadoEl.value = 'no';
@@ -765,9 +1135,10 @@ userModalForm.addEventListener('submit', async (e) => {
 
     const username = document.getElementById('user-username').value.trim();
     const password = document.getElementById('user-password').value.trim();
-    const userSection = document.getElementById('user-section')?.value || 'clientes';
+    const userSection = document.getElementById('user-section')?.value || 'clientes_path';
     const userPrice = parsePriceInput(document.getElementById('user-price')?.value);
-    const userPayment = document.getElementById('user-payment')?.value || 'pago';
+    const paidFull = document.getElementById('user-paid-full')?.checked !== false;
+    const abonoInicial = parsePriceInput(document.getElementById('user-abono')?.value);
     const userEnviado = (document.getElementById('user-enviado')?.value || 'no') === 'si';
 
     if (!username || !password) {
@@ -815,9 +1186,18 @@ userModalForm.addEventListener('submit', async (e) => {
         }
     }
 
+    const abonos = [];
+    if (paidFull) {
+        if (userPrice > 0) abonos.push({ monto: userPrice, fecha: new Date().toISOString() });
+    } else if (abonoInicial > 0) {
+        abonos.push({ monto: abonoInicial, fecha: new Date().toISOString() });
+    }
+
     horario._precio = userPrice;
+    horario._meta = userPrice;
+    horario._abonos = abonos;
     horario._seccion = userSection;
-    horario._pago = userPayment;
+    horario._pago = abonos.reduce((sum, a) => sum + a.monto, 0) >= userPrice ? 'pago' : 'no_pago';
     horario._enviado = userEnviado;
 
     showMessage("user-modal-message", "Creando licencia...", "");
@@ -1072,22 +1452,8 @@ window.saveUserSchedule = async () => {
         }
     });
 
-    // Preservar precio y sección existentes al guardar el horario
     const existingUser = users.find(x => x.id === currentEditingUserId);
-    if (existingUser && existingUser.horario_activacion) {
-        if (existingUser.horario_activacion._precio !== undefined) {
-            schedule._precio = existingUser.horario_activacion._precio;
-        }
-        if (existingUser.horario_activacion._seccion !== undefined) {
-            schedule._seccion = existingUser.horario_activacion._seccion;
-        }
-        if (existingUser.horario_activacion._pago !== undefined) {
-            schedule._pago = existingUser.horario_activacion._pago;
-        }
-        if (existingUser.horario_activacion._enviado !== undefined) {
-            schedule._enviado = existingUser.horario_activacion._enviado;
-        }
-    }
+    copyPrivateFields(existingUser && existingUser.horario_activacion, schedule);
 
     try {
         const { error } = await supabaseClient
